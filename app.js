@@ -216,22 +216,34 @@
     document.getElementById('dm').onclick = close; document.getElementById('no').onclick = close;
     document.getElementById('yes').onclick = function () { close(); exitRun(p); };
   }
-  /* 앱을 열 때 출입증이 이미 퇴장 처리됐는지(자동 퇴장·사무실 처리) 조용히 확인 — 1분에 한 번 */
+  /* 출입증이 이미 퇴장됐는지 + 반경 밖이면 자동 퇴장 — 앱을 열거나 다시 띄우면 바로, 켜 둔 동안은 1분에 한 번.
+   * 위치를 먼저 잡고 서버에는 한 번만 묻는다 (반경 자동 퇴장이 꺼져 있으면 서버가 skip → 상태만 다시 묻는다).
+   * 회사에서 반경 자동 퇴장을 꺼 둔 걸 알면(sv_gout = 0) 위치를 잡지 않고 상태만 묻는다. */
   var VAGUE = '위치가 정확하지 않아 자동 퇴장하지 않았습니다. 나가실 때 [퇴장]을 눌러 주세요.';
+  function checkDone(x) {
+    if (!x || x.gone) { gnote(''); return; }
+    if (x.out) {
+      ls('pass', null);
+      if (S.scr === 'home') { if (x.auto) done(str(x.at, 5), Number(x.dist) || 0); else home('이미 퇴장 처리되어 있습니다' + (x.at ? ' (' + str(x.at, 5) + ')' : '') + '. 다음에 오시면 QR을 찍어 주세요.'); }
+      return;
+    }
+    gnote(x.st === 'vague' ? VAGUE : '');
+  }
   function check() {
-    var p = curPass(); if (!p || Date.now() - S.checkAt < 60000) return; S.checkAt = Date.now();
-    api('state', p, 15000).then(function (x) {
-      if (x.gone) return;
-      if (x.out) { ls('pass', null); if (S.scr === 'home') home('이미 퇴장 처리되어 있습니다' + (x.at ? ' (' + str(x.at, 5) + ')' : '') + '. 다음에 오시면 QR을 찍어 주세요.'); return; }
-      if (!x.gout) return;
-      return geoPos(true).then(function (g) {
-        if (g.err) { gnote(''); return; }
-        return api('geo', { id: p.id, sec: p.sec, geo: g }, 15000).then(function (y) {
-          if (y.out) { ls('pass', null); if (S.scr === 'home') done(str(y.at, 5), y.auto ? Number(y.dist) || 0 : 0); }
-          else gnote(y.st === 'vague' ? VAGUE : '');
-        });
+    var p = curPass(); if (!p || S.checking || Date.now() - S.checkAt < 60000) return;
+    S.checkAt = Date.now(); S.checking = 1;
+    var noGeo = ls('gout') === 0;
+    (noGeo ? Promise.resolve({ err: 'off' }) : geoPos(true)).then(function (g) {
+      if (g.err) return api('state', p, 15000).then(function (x) {
+        if (x && !x.gone) ls('gout', x.gout ? 1 : 0);
+        checkDone(x);
+        if (noGeo && x && x.gout && !x.out) { S.checking = 0; S.checkAt = 0; check(); }
       });
-    }).catch(function (e) { gnote(''); if (e && e.server) return; checkFrame(p); });
+      return api('geo', { id: p.id, sec: p.sec, geo: g }, 15000).then(function (y) {
+        if (y && y.skip) { ls('gout', 0); return api('state', p, 15000).then(checkDone); }
+        ls('gout', 1); checkDone(y);
+      });
+    }).catch(function (e) { gnote(''); if (e && e.server) return; checkFrame(p); }).then(function () { S.checking = 0; });
   }
   function checkFrame(p) {
     var f = mkFrame(gwUrl(p.k, 'q', p.id + '.' + p.sec));
@@ -248,7 +260,7 @@
       var go = function () {
         if (quiet) gnote('위치 확인 중…', 1);
         navigator.geolocation.getCurrentPosition(function (p) { ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }); },
-          function (e) { ok({ err: e && e.code === 1 ? 'denied' : 'nogeo' }); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: quiet ? 60000 : 0 });
+          function (e) { ok({ err: e && e.code === 1 ? 'denied' : 'nogeo' }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: quiet ? 10000 : 0 });
       };
       if (!quiet) return go();
       if (!navigator.permissions || !navigator.permissions.query) return ok({ err: 'skip' });
@@ -301,7 +313,7 @@
 
   /* ---------- 시작 ---------- */
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); S.inst = e; if (S.scr === 'home' && !curPass()) home(); });
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.scr === 'home') home(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.scr === 'home') { S.checkAt = 0; home(); } });
   if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
 
   /* 휴대폰 기본 카메라로 QR을 찍어 들어온 경우: 주소 끝 #k=... 로 바로 등록 화면 */

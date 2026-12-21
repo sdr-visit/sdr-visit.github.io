@@ -1,6 +1,6 @@
 // 앱 화면 파일만 저장해 두는 서비스워커. 구글 출입 화면(다른 주소)과 기사님 자료는 저장하지 않는다.
-const C = 'sv-shell-v4';
-const FILES = ['./', './index.html', './app.js?v=4', './app.css?v=3', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon.png'];
+const C = 'sv-shell-v5';
+const FILES = ['./', './index.html', './app.js?v=5', './app.css?v=3', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
