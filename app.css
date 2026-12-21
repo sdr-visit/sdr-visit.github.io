@@ -73,3 +73,7 @@ body{overflow:hidden}
 .fade{animation:fd .3s ease}
 @keyframes fd{from{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+
+/* 위치 확인 중 작은 표시 */
+.spn{display:inline-block;width:14px;height:14px;border-radius:50%;border:3px solid #f0d9a4;border-top-color:#7a5410;vertical-align:-2px;margin-right:7px;animation:spn 1s linear infinite}
+@keyframes spn{to{transform:rotate(360deg)}}

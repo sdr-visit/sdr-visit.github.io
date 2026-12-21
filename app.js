@@ -8,6 +8,8 @@
  *  ② 그룹웨어 출입 등록 화면(구글)을 앱 안에 띄우기
  *  ③ 등록된 출입증을 이 휴대폰에 기억 → 앱을 닫았다 열어도 바로 출입증과 퇴장 버튼
  *  ④ 퇴장: 기억한 출입증 확인 코드로 그룹웨어 화면에 퇴장을 요청
+ *  ⑤ 위치: 그룹웨어 화면이 물으면 휴대폰 위치를 한 번 받아 그 화면에만 건넨다 (좌표는 이 앱에 저장하지 않음).
+ *     입차 등록 때는 허용 창을 띄우고, 자동 퇴장 확인 때는 이미 허용한 경우에만 조용히 받는다.
  *
  * 이 휴대폰에 기억하는 것(sv_pass): 출입번호·날짜·입차 시각·이름·차량·목적·오더번호·확인 코드·QR 코드
  * 기억하지 않는 것: 휴대폰 번호, 서명. 날짜가 바뀌면 출입증은 지운다.
@@ -67,11 +69,12 @@
         '<div class="pass"><div class="h">오늘 출입번호</div><div class="no">' + esc(String(p.no).padStart(2, '0')) + '</div>' +
         '<div class="live"><span class="dot"></span><span id="stay">' + esc(p.at) + ' 입차 · ' + esc(stay(p)) + '</span></div>' +
         '<div class="kv">' + (p.car ? '<b>차량</b><span>' + esc(p.car) + '</span>' : '') + purposeHtml(p) + '</div></div>' +
+        '<div class="note" id="gchk" hidden></div>' +
         '<div class="center"><button class="link" id="detail">출입증 자세히 보기</button></div></div>' +
         '<div class="bar"><button class="big" id="exit">나갈 때 · 퇴장</button></div>');
       document.getElementById('exit').onclick = exitAsk;
       document.getElementById('detail').onclick = function () { frame(p.k, 'app', p.id + '.' + p.sec); };
-      S.liveT = setInterval(function () { var e = document.getElementById('stay'); if (e) e.textContent = p.at + ' 입차 · ' + stay(p); }, 30000);
+      S.liveT = setInterval(function () { var e = document.getElementById('stay'); if (e) e.textContent = p.at + ' 입차 · ' + stay(p); if (!document.hidden) check(); }, 30000);
       check();
       return;
     }
@@ -201,13 +204,32 @@
     var f = mkFrame(gwUrl(p.k, 'q', p.id + '.' + p.sec));
     f.style.cssText = 'position:fixed;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
     document.body.appendChild(f);
-    setTimeout(function () { dropFrame(f); }, 25000);
+    setTimeout(function () { dropFrame(f); gnote(''); }, 45000);
+  }
+  /* 출입증 화면 아래 한 줄 안내 (위치 확인 중 · 위치가 애매함) */
+  function gnote(t, spin) { var e = document.getElementById('gchk'); if (!e) return; e.hidden = !t; e.innerHTML = t ? (spin ? '<span class="spn"></span>' : '') + esc(t) : ''; }
+  /* 휴대폰 위치 한 번 받기. quiet = 허용 창을 띄우지 않음 (이미 허용했을 때만 받음) */
+  function geoPos(quiet) {
+    return new Promise(function (ok) {
+      if (!navigator.geolocation) return ok({ err: 'nogeo' });
+      var go = function () {
+        if (quiet) gnote('위치 확인 중…', 1);
+        navigator.geolocation.getCurrentPosition(function (p) { ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }); },
+          function (e) { ok({ err: e && e.code === 1 ? 'denied' : 'nogeo' }); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: quiet ? 60000 : 0 });
+      };
+      if (!quiet) return go();
+      if (!navigator.permissions || !navigator.permissions.query) return ok({ err: 'skip' });
+      navigator.permissions.query({ name: 'geolocation' }).then(function (r) { if (r.state === 'granted') go(); else ok({ err: 'skip' }); }, function () { ok({ err: 'skip' }); });
+    });
   }
   function dropFrame(f) { var i = S.frames.indexOf(f); if (i >= 0) S.frames.splice(i, 1); if (f.parentNode) f.parentNode.removeChild(f); }
-  function done(at) {
+  function km(m) { m = Math.round(Number(m) || 0); return m >= 1000 ? (Math.round(m / 100) / 10) + 'km' : m + 'm'; }
+  function done(at, dist) {
     clearTimeout(S.exitT);
+    var auto = dist > 0;
     set('done', '<div class="done fade"><div class="ring"><svg viewBox="0 0 64 64"><path d="M16 33 l11 11 l22 -24"/></svg></div>' +
-      '<b style="font-size:23px;margin-top:20px">퇴장 처리되었습니다</b><div class="mu" style="margin-top:8px;font-size:15px">' + (at ? esc(at) + ' 퇴장 · ' : '') + '안전 운전하세요</div>' +
+      (auto ? '<b style="font-size:22px;margin-top:20px">자동으로 퇴장 처리했습니다</b><div class="mu" style="margin-top:8px;font-size:15px;line-height:1.6;text-align:center">회사에서 약 ' + esc(km(dist)) + ' 떨어져 있어<br>' + (at ? esc(at) + ' 퇴장으로 기록했습니다 · ' : '') + '안전 운전하세요</div>'
+        : '<b style="font-size:23px;margin-top:20px">퇴장 처리되었습니다</b><div class="mu" style="margin-top:8px;font-size:15px">' + (at ? esc(at) + ' 퇴장 · ' : '') + '안전 운전하세요</div>') +
       '<div class="card sm mu" style="margin-top:28px">다음에 오시면 앱을 열고 QR만 찍으면 됩니다.</div></div>' +
       '<div class="bar"><button class="big ln" id="h">처음 화면</button></div>');
     document.getElementById('h').onclick = function () { home(); };
@@ -229,10 +251,13 @@
       ls('pass', o); ls('prof', { name: o.name, car: o.car });
     } else if (t === 'out') {
       ls('pass', null); dropFrame(fr);
-      if (S.scr === 'frame' || S.scr === 'home') done(str(d.at, 5));
+      if (S.scr === 'frame' || S.scr === 'home') done(str(d.at, 5), d.auto ? Number(d.dist) || 0 : 0);
     } else if (t === 'state') {
-      dropFrame(fr);
+      dropFrame(fr); gnote(d.vague ? '위치가 정확하지 않아 자동 퇴장하지 않았습니다. 나가실 때 [퇴장]을 눌러 주세요.' : '');
       if (d.out && !d.unknown) { ls('pass', null); if (S.scr === 'home') home('이미 퇴장 처리되어 있습니다' + (d.at ? ' (' + str(d.at, 5) + ')' : '') + '. 다음에 오시면 QR을 찍어 주세요.'); }
+    } else if (t === 'geo?') {
+      var src = e.source, org = e.origin;
+      geoPos(!!d.quiet).then(function (g) { try { src.postMessage({ sdrVisit: 'geo', g: g }, org); } catch (x) {} if (g.err) gnote(''); });
     } else if (t === 'err') {
       if (S.scr === 'frame') { clearTimeout(S.exitT); home(str(d.msg, 120) || '퇴장을 처리하지 못했습니다. 사무실에 말씀해 주세요.'); }
     }
