@@ -180,13 +180,33 @@
   function frame(k, mode, c) {
     if (!validK(k)) return home('QR을 다시 찍어 주세요.');
     S.k = k;
-    set('frame', '<div class="frw"><div class="frbar"><button id="back">‹ 처음 화면</button><span style="flex:1;text-align:center;margin-right:64px">' + (mode === 'x' ? '퇴장' : '출입 등록') + '</span></div><div style="position:relative;flex:1;display:flex"><div class="wait" id="wait"><div class="spin"></div>' + (mode === 'x' ? '퇴장 처리 중입니다...' : '불러오는 중...') + '</div></div></div>');
+    set('frame', '<div class="frw"><div class="frbar"><button id="back">‹ 처음 화면</button><span style="flex:1;text-align:center;margin-right:64px">' + (mode === 'x' ? '퇴장' : '출입 등록') + '</span></div><div style="position:relative;flex:1;display:flex"><div class="wait" id="wait"><div class="spin"></div><span id="wtx">' + (mode === 'x' ? '퇴장 처리 중입니다...' : '불러오는 중...') + '</span></div></div></div>');
     var box = document.getElementById('wait').parentNode, f = mkFrame(gwUrl(k, mode, c));
-    f.style.cssText = 'flex:1;width:100%;border:0;' + (mode === 'x' ? 'position:absolute;inset:0;opacity:0;pointer-events:none' : '');
-    f.onload = function () { if (mode !== 'x') { var w = document.getElementById('wait'); if (w) w.remove(); } };
+    f.style.cssText = 'flex:1;width:100%;border:0;';
+    S.stepX = '';
+    f.onload = function () { var w = document.getElementById('wait'); if (w) w.remove(); };
     box.appendChild(f);
     document.getElementById('back').onclick = function () { home(); };
-    if (mode === 'x') { clearTimeout(S.exitT); S.exitT = setTimeout(function () { if (S.scr === 'frame') home('연결이 느립니다. 잠시 뒤 다시 [퇴장]을 눌러 주세요.'); }, 30000); }
+    if (mode === 'x') { clearTimeout(S.exitT); S.exitT = setTimeout(function () { if (S.scr === 'frame') home('연결이 느립니다 (멈춘 단계: ' + (STEP[S.stepX] || STEP['']) + '). 잠시 뒤 다시 [퇴장]을 눌러 주세요.'); }, 60000); }
+  }
+  var STEP = { '': '구글 화면 여는 중', load: '서버 연결 중', exit: '퇴장 요청 중' };
+  /* 서버(그룹웨어)에 바로 요청 — 숨은 화면 없이. 서버가 답한 오류는 e.server = true */
+  function api(a, d, ms) {
+    var ac = window.AbortController ? new AbortController() : null, t = setTimeout(function () { if (ac) ac.abort(); }, ms || 20000);
+    var body = JSON.stringify({ a: a, id: d.id, sec: d.sec, geo: d.geo || null });
+    return fetch(GW, { method: 'POST', body: body, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, credentials: 'omit', cache: 'no-store', redirect: 'follow', referrerPolicy: 'no-referrer', signal: ac ? ac.signal : undefined })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { clearTimeout(t); if (!j || typeof j !== 'object') throw new Error('응답을 읽지 못했습니다.'); if (!j.ok) { var e = new Error(str(j.error, 200) || '처리하지 못했습니다.'); e.server = true; throw e; } return j.data || {}; },
+        function (e) { clearTimeout(t); throw e; });
+  }
+  /* 퇴장: 먼저 서버에 바로, 안 되면 구글 화면을 열어서 */
+  function exitRun(p) {
+    set('exiting', '<div class="top"><small>신대륙물류(주)</small><b>퇴장</b></div><div style="position:relative;flex:1;display:flex"><div class="wait"><div class="spin"></div><span>퇴장 처리 중입니다...</span></div></div>');
+    api('exit', p, 20000).then(function (x) { ls('pass', null); done(str(x.outAt, 5)); }, function (e) {
+      if (S.scr !== 'exiting') return;
+      if (e && e.server) return home(str(e.message, 120));
+      frame(p.k, 'x', p.id + '.' + p.sec);
+    });
   }
   function exitAsk() {
     var p = curPass(); if (!p) return home();
@@ -196,11 +216,26 @@
     app.appendChild(d);
     var close = function () { d.remove(); };
     document.getElementById('dm').onclick = close; document.getElementById('no').onclick = close;
-    document.getElementById('yes').onclick = function () { close(); frame(p.k, 'x', p.id + '.' + p.sec); };
+    document.getElementById('yes').onclick = function () { close(); exitRun(p); };
   }
   /* 앱을 열 때 출입증이 이미 퇴장 처리됐는지(자동 퇴장·사무실 처리) 조용히 확인 — 1분에 한 번 */
+  var VAGUE = '위치가 정확하지 않아 자동 퇴장하지 않았습니다. 나가실 때 [퇴장]을 눌러 주세요.';
   function check() {
     var p = curPass(); if (!p || Date.now() - S.checkAt < 60000) return; S.checkAt = Date.now();
+    api('state', p, 15000).then(function (x) {
+      if (x.gone) return;
+      if (x.out) { ls('pass', null); if (S.scr === 'home') home('이미 퇴장 처리되어 있습니다' + (x.at ? ' (' + str(x.at, 5) + ')' : '') + '. 다음에 오시면 QR을 찍어 주세요.'); return; }
+      if (!x.gout) return;
+      return geoPos(true).then(function (g) {
+        if (g.err) { gnote(''); return; }
+        return api('geo', { id: p.id, sec: p.sec, geo: g }, 15000).then(function (y) {
+          if (y.out) { ls('pass', null); if (S.scr === 'home') done(str(y.at, 5), y.auto ? Number(y.dist) || 0 : 0); }
+          else gnote(y.st === 'vague' ? VAGUE : '');
+        });
+      });
+    }).catch(function (e) { gnote(''); if (e && e.server) return; checkFrame(p); });
+  }
+  function checkFrame(p) {
     var f = mkFrame(gwUrl(p.k, 'q', p.id + '.' + p.sec));
     f.style.cssText = 'position:fixed;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
     document.body.appendChild(f);
@@ -253,8 +288,11 @@
       ls('pass', null); dropFrame(fr);
       if (S.scr === 'frame' || S.scr === 'home') done(str(d.at, 5), d.auto ? Number(d.dist) || 0 : 0);
     } else if (t === 'state') {
-      dropFrame(fr); gnote(d.vague ? '위치가 정확하지 않아 자동 퇴장하지 않았습니다. 나가실 때 [퇴장]을 눌러 주세요.' : '');
+      dropFrame(fr); gnote(d.vague ? VAGUE : '');
       if (d.out && !d.unknown) { ls('pass', null); if (S.scr === 'home') home('이미 퇴장 처리되어 있습니다' + (d.at ? ' (' + str(d.at, 5) + ')' : '') + '. 다음에 오시면 QR을 찍어 주세요.'); }
+    } else if (t === 'step') {
+      S.stepX = d.s === 'load' || d.s === 'exit' ? d.s : S.stepX;
+      var w = document.getElementById('wtx'); if (w && S.scr === 'frame') w.textContent = STEP[S.stepX] + '...';
     } else if (t === 'geo?') {
       var src = e.source, org = e.origin;
       geoPos(!!d.quiet).then(function (g) { try { src.postMessage({ sdrVisit: 'geo', g: g }, org); } catch (x) {} if (g.err) gnote(''); });
