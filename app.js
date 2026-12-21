@@ -69,11 +69,9 @@
         '<div class="pass"><div class="h">오늘 출입번호</div><div class="no">' + esc(String(p.no).padStart(2, '0')) + '</div>' +
         '<div class="live"><span class="dot"></span><span id="stay">' + esc(p.at) + ' 입차 · ' + esc(stay(p)) + '</span></div>' +
         '<div class="kv">' + (p.car ? '<b>차량</b><span>' + esc(p.car) + '</span>' : '') + purposeHtml(p) + '</div></div>' +
-        '<div class="note" id="gchk" hidden></div>' +
-        '<div class="center"><button class="link" id="detail">출입증 자세히 보기</button></div></div>' +
+        '<div class="note" id="gchk" hidden></div></div>' +
         '<div class="bar"><button class="big" id="exit">나갈 때 · 퇴장</button></div>');
       document.getElementById('exit').onclick = exitAsk;
-      document.getElementById('detail').onclick = function () { frame(p.k, 'app', p.id + '.' + p.sec); };
       S.liveT = setInterval(function () { var e = document.getElementById('stay'); if (e) e.textContent = p.at + ' 입차 · ' + stay(p); if (!document.hidden) check(); }, 30000);
       check();
       return;
